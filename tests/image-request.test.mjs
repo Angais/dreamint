@@ -80,6 +80,14 @@ test('client forwards explicit background and preserves returned PNG data and co
   assert.equal(result.usage.costUsd, 0.03);
 });
 
+test('a proxy 413 shows upload guidance even when the response has no message', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 413 }));
+  await assert.rejects(
+    generateImage({ apiKey: 'test-key', model: fixtures[0].id, prompt: 'leaf' }),
+    { message: 'The image request is too large. Try a smaller reference or attach fewer images.' },
+  );
+});
+
 test('explicit 4K dimensions reach OpenRouter with image references', () => {
   for (const fixture of fixtures) {
     const body = buildImageRequest({ ...defaults, model: fixture.id, aspectRatio: '9:16', resolution: '4K', size: '2160x3840', inputReferences: ['data:image/png;base64,ref'] }, fixture.endpoints[0].supported_parameters);

@@ -8,6 +8,7 @@ import {
   type InputImage,
   type OutputFormat,
 } from "./openrouter";
+import { fitImageRequest, OVERSIZE_REQUEST_MESSAGE } from "./reference-upload";
 
 // Some image models can take minutes; use a generous timeout.
 const DEFAULT_REQUEST_TIMEOUT_MS = 480_000;
@@ -128,6 +129,22 @@ export async function generateImage({
     batchSizes.push(Math.min(perRequest, remaining));
   }
 
+  const payload = await fitImageRequest({
+    apiKey: resolvedApiKey,
+    model,
+    prompt: trimmedPrompt,
+    numImages: perRequest,
+    aspectRatio: aspectRatio ?? null,
+    resolution: resolution ?? null,
+    size: size ?? null,
+    quality: quality ?? null,
+    outputFormat: outputFormat ?? null,
+    background: background ?? null,
+    inputImages: effectiveInputImages.map((image) => ({ url: image.url })),
+    providerTag: providerTag ?? null,
+    allowFallbacks,
+  });
+
   const responses = await Promise.all(
     batchSizes.map(async (batchSize) => {
       const { response, responseText } = await fetchWithTimeout("/api/openrouter/images", {
@@ -135,24 +152,11 @@ export async function generateImage({
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({
-          apiKey: resolvedApiKey,
-          model,
-          prompt: trimmedPrompt,
-          numImages: batchSize,
-          aspectRatio: aspectRatio ?? null,
-          resolution: resolution ?? null,
-          size: size ?? null,
-          quality: quality ?? null,
-          outputFormat: outputFormat ?? null,
-          background: background ?? null,
-          inputImages: effectiveInputImages.map((image) => ({ url: image.url })),
-          providerTag: providerTag ?? null,
-          allowFallbacks,
-        }),
+        body: JSON.stringify({ ...payload, numImages: batchSize }),
         cache: "no-store",
       });
 
+      if (response.status === 413) throw new Error(OVERSIZE_REQUEST_MESSAGE);
       if (!response.ok) {
         throw new Error(`OpenRouter: ${extractErrorMessage(responseText, response.status)}`);
       }
