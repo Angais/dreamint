@@ -13,6 +13,31 @@ export type ImageRequestOptions = {
   inputReferences: string[];
 };
 
+export function buildRoutedImageRequest(
+  options: ImageRequestOptions,
+  endpoints: { provider_tag: string | null; supported_parameters: SupportedParameters }[],
+  providerTag: string | null,
+  allowFallbacks: boolean,
+) {
+  let capabilityError = new Error("No endpoint is available for the selected model and provider.");
+  for (const endpoint of endpoints) {
+    if (providerTag && endpoint.provider_tag !== providerTag) continue;
+
+    try {
+      const body = buildImageRequest(options, endpoint.supported_parameters);
+      if (providerTag) {
+        body.provider = allowFallbacks
+          ? { order: [providerTag] }
+          : { only: [providerTag], allow_fallbacks: false };
+      }
+      return body;
+    } catch (error) {
+      if (error instanceof Error) capabilityError = error;
+    }
+  }
+  throw capabilityError;
+}
+
 /** Use endpoint capabilities for both new requests and retries of older jobs. */
 export function buildImageRequest(options: ImageRequestOptions, parameters: SupportedParameters) {
   const body: Record<string, unknown> = { model: options.model, prompt: options.prompt };

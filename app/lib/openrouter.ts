@@ -1,5 +1,7 @@
 export type Background = "auto" | "transparent" | "opaque";
 
+export const OPENROUTER_IMAGES_URL = "https://openrouter.ai/api/v1/images";
+
 export type OutputFormat = "png" | "jpeg" | "webp";
 
 export type InputImage = {
@@ -33,6 +35,10 @@ export type ImageModelEndpoint = {
   provider_tag: string;
   supported_parameters: SupportedParameters;
   supports_streaming?: boolean;
+};
+
+export type ImageEndpointCapabilities = Omit<ImageModelEndpoint, "provider_tag"> & {
+  provider_tag: string | null;
 };
 
 export type ProviderPreference = {
@@ -178,7 +184,7 @@ export function isValidModelId(value: string): boolean {
 }
 
 export async function fetchImageModels(): Promise<ImageModel[]> {
-  const response = await fetch("/api/openrouter/models", { cache: "no-store" });
+  const response = await fetch(`${OPENROUTER_IMAGES_URL}/models`, { cache: "no-store" });
   if (!response.ok) {
     throw new Error(`Unable to load the OpenRouter model catalog (${response.status}).`);
   }
@@ -202,10 +208,11 @@ export async function fetchImageModels(): Promise<ImageModel[]> {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export async function fetchModelEndpoints(modelId: string): Promise<ImageModelEndpoint[]> {
+export async function fetchImageEndpointCapabilities(modelId: string): Promise<ImageEndpointCapabilities[]> {
+  if (!isValidModelId(modelId)) throw new Error("A valid model id is required.");
   const response = await fetch(
-    `/api/openrouter/models/endpoints?model=${encodeURIComponent(modelId)}`,
-    { cache: "no-store" },
+    `${OPENROUTER_IMAGES_URL}/models/${modelId}/endpoints`,
+    { cache: "no-store", signal: AbortSignal.timeout(15_000) },
   );
   if (!response.ok) {
     throw new Error(`Unable to load providers for ${modelId} (${response.status}).`);
@@ -218,14 +225,18 @@ export async function fetchModelEndpoints(modelId: string): Promise<ImageModelEn
 
   return json.endpoints
     .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
-    .filter((item) => typeof item.provider_tag === "string" && item.provider_tag.length > 0)
     .map((item) => ({
       provider_name:
         typeof item.provider_name === "string" && item.provider_name.trim()
           ? item.provider_name
-          : (item.provider_tag as string),
-      provider_tag: item.provider_tag as string,
+          : typeof item.provider_tag === "string" ? item.provider_tag : "",
+      provider_tag: typeof item.provider_tag === "string" && item.provider_tag ? item.provider_tag : null,
       supported_parameters: normalizeSupportedParameters(item.supported_parameters),
       supports_streaming: item.supports_streaming === true,
     }));
+}
+
+export async function fetchModelEndpoints(modelId: string): Promise<ImageModelEndpoint[]> {
+  const endpoints = await fetchImageEndpointCapabilities(modelId);
+  return endpoints.filter((endpoint): endpoint is ImageModelEndpoint => endpoint.provider_tag !== null);
 }

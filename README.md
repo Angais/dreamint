@@ -14,7 +14,7 @@ Dreamint is a browser-based workspace for generating and editing images through 
 - Budget tracking based on the real per-generation cost OpenRouter reports, including upstream BYOK costs.
 - Lightbox with keyboard/scroll navigation, download in your selected format, and edit-from-image shortcut.
 - Interrupted request recovery: pending jobs saved locally are marked “Interrupted” after reload/close with Retry/Delete options.
-- Local-first state: prompts/settings in `localStorage`; gallery and pending items in IndexedDB via `localforage`. The API key stays in the browser only.
+- Local-first storage: prompts, settings, and the API key use `localStorage`. Gallery and pending items use IndexedDB via `localforage`.
 
 ## Requirements
 - Node.js 18+
@@ -49,8 +49,8 @@ npm run dev
 Each enabled model's settings row lists the providers OpenRouter can route it to. Pinning a provider sends every request for that model there. Leave **Allow fallbacks** off to make requests fail rather than fall back to another provider — useful when you have BYOK configured in OpenRouter for a specific provider and don't want silent rerouting.
 
 ## Notes and limitations
-- Everything is client-initiated; server jobs are not durable. Closing the page interrupts in-flight requests.
-- The server only proxies requests to OpenRouter (and serves the optional password gate); your key is forwarded per-request and never stored.
+- The browser sends the API key, prompt, and reference images directly to OpenRouter when you generate. The Dreamint host serves the app and can run the optional password gate.
+- Closing or reloading the page can interrupt in-flight requests.
 - Attachment, gallery, and API key state are stored locally in your browser; clear your browser storage to wipe state.
 - Max four outputs per request in the UI; models that only support one image per call are batched transparently.
 

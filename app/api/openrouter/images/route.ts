@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { buildImageRequest } from "../../../lib/image-request";
+import { buildRoutedImageRequest } from "../../../lib/image-request";
 import type { Background, SupportedParameters } from "../../../lib/openrouter";
 
 export const runtime = "nodejs";
@@ -77,40 +77,21 @@ export async function POST(request: NextRequest) {
     const metadata = await metadataResponse.json() as {
       endpoints?: Array<{ provider_tag: string | null; supported_parameters: SupportedParameters }>;
     };
-    const endpoints = metadata.endpoints ?? [];
-    const candidates = providerTag
-      ? endpoints.filter((endpoint) => endpoint.provider_tag === providerTag)
-      : endpoints;
-    // Choose capabilities that accept this request; never silently remove an
-    // explicit transparency request or reference images to get it through.
-    let body: Record<string, unknown> | undefined;
-    let capabilityError = "No endpoint is available for the selected model and provider.";
-    for (const endpoint of candidates) {
-      try {
-        body = buildImageRequest({
-          model, prompt, numImages,
-          aspectRatio: payload.aspectRatio,
-          resolution: payload.resolution,
-          size: payload.size,
-          quality: payload.quality,
-          outputFormat: payload.outputFormat,
-          background: payload.background,
-          inputReferences,
-        }, endpoint.supported_parameters);
-        break;
-      } catch (error) {
-        capabilityError = error instanceof Error ? error.message : capabilityError;
-      }
-    }
-    if (!body) {
-      return Response.json({ error: { message: capabilityError } }, { status: 400 });
-    }
-    if (providerTag) {
-      // "only" + no fallbacks hard-pins the request (e.g. to a BYOK endpoint);
-      // with fallbacks enabled the pinned provider is only tried first.
-      body.provider = payload.allowFallbacks
-        ? { order: [providerTag] }
-        : { only: [providerTag], allow_fallbacks: false };
+    let body;
+    try {
+      body = buildRoutedImageRequest({
+        model, prompt, numImages,
+        aspectRatio: payload.aspectRatio,
+        resolution: payload.resolution,
+        size: payload.size,
+        quality: payload.quality,
+        outputFormat: payload.outputFormat,
+        background: payload.background,
+        inputReferences,
+      }, metadata.endpoints ?? [], providerTag || null, Boolean(payload.allowFallbacks));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Invalid image request.";
+      return Response.json({ error: { message } }, { status: 400 });
     }
 
     const upstreamResponse = await fetch("https://openrouter.ai/api/v1/images", {

@@ -2,12 +2,16 @@
 
 import {
   combineUsages,
+  fetchImageEndpointCapabilities,
+  isValidModelId,
   normalizeUsage,
+  OPENROUTER_IMAGES_URL,
   type Background,
   type GenerationUsage,
   type InputImage,
   type OutputFormat,
 } from "./openrouter";
+import { buildRoutedImageRequest } from "./image-request";
 import { fitImageRequest, OVERSIZE_REQUEST_MESSAGE } from "./reference-upload";
 
 // Some image models can take minutes; use a generous timeout.
@@ -65,6 +69,9 @@ async function fetchWithTimeout(
 }
 
 function extractErrorMessage(responseText: string, status: number): string {
+  if ([504, 524].includes(status)) {
+    return "The connection timed out while waiting for the image. Check OpenRouter Activity before retrying.";
+  }
   try {
     const json = JSON.parse(responseText) as { error?: { message?: string } | string };
     if (typeof json.error === "string" && json.error) {
@@ -107,8 +114,8 @@ export async function generateImage({
     throw new Error("Missing OpenRouter API key. Add one in settings.");
   }
 
-  if (!model.trim()) {
-    throw new Error("Select a model before generating.");
+  if (!isValidModelId(model)) {
+    throw new Error("Select a valid model before generating.");
   }
 
   const normalizedInputImages = inputImages
@@ -130,7 +137,6 @@ export async function generateImage({
   }
 
   const payload = await fitImageRequest({
-    apiKey: resolvedApiKey,
     model,
     prompt: trimmedPrompt,
     numImages: perRequest,
@@ -141,18 +147,25 @@ export async function generateImage({
     outputFormat: outputFormat ?? null,
     background: background ?? null,
     inputImages: effectiveInputImages.map((image) => ({ url: image.url })),
-    providerTag: providerTag ?? null,
-    allowFallbacks,
   });
+  const endpoints = await fetchImageEndpointCapabilities(model);
+  const inputReferences = payload.inputImages.map(({ url }) => url);
 
   const responses = await Promise.all(
     batchSizes.map(async (batchSize) => {
-      const { response, responseText } = await fetchWithTimeout("/api/openrouter/images", {
+      const body = buildRoutedImageRequest({
+        ...payload,
+        numImages: batchSize,
+        inputReferences,
+      }, endpoints, providerTag?.trim() || null, allowFallbacks);
+      const { response, responseText } = await fetchWithTimeout(OPENROUTER_IMAGES_URL, {
         method: "POST",
         headers: {
+          Authorization: `Bearer ${resolvedApiKey}`,
           "Content-Type": "application/json",
+          "X-Title": "Dreamint",
         },
-        body: JSON.stringify({ ...payload, numImages: batchSize }),
+        body: JSON.stringify(body),
         cache: "no-store",
       });
 

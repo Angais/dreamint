@@ -68,23 +68,54 @@ test('proxy returns a structured connection error', async (t) => {
   assert.match((await response.json()).error.message, /Unable to reach OpenRouter/);
 });
 
-test('client forwards explicit background and preserves returned PNG data and cost', async (t) => {
+test('browser sends references and the key directly to OpenRouter and preserves the result', async (t) => {
   let sent;
-  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+  const fixture = fixtures[1];
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === `https://openrouter.ai/api/v1/images/models/${fixture.id}/endpoints`) {
+      assert.equal(init.headers, undefined);
+      return Response.json(fixture);
+    }
+    assert.equal(url, 'https://openrouter.ai/api/v1/images');
+    assert.equal(init.headers.Authorization, 'Bearer test-key');
     sent = JSON.parse(init.body);
     return Response.json({ data: [{ b64_json: 'image', media_type: 'image/png' }], usage: { cost: 0.03 } });
   });
-  const result = await generateImage({ apiKey: 'test-key', model: fixtures[1].id, prompt: 'leaf', background: 'transparent' });
+  const reference = 'data:image/png;base64,ref';
+  const result = await generateImage({
+    apiKey: 'test-key',
+    model: fixture.id,
+    prompt: 'leaf',
+    background: 'transparent',
+    providerTag: fixture.endpoints[0].provider_tag,
+    allowFallbacks: false,
+    inputImages: [{ id: 'ref', name: 'leaf.png', url: reference }],
+  });
+  assert.equal(sent.apiKey, undefined);
   assert.equal(sent.background, 'transparent');
+  assert.equal(sent.input_references[0].image_url.url, reference);
+  assert.deepEqual(sent.provider, { only: ['openai'], allow_fallbacks: false });
   assert.deepEqual(result.images, ['data:image/png;base64,image']);
   assert.equal(result.usage.costUsd, 0.03);
 });
 
-test('a proxy 413 shows upload guidance even when the response has no message', async (t) => {
-  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 413 }));
+test('a 413 shows upload guidance even when the response has no message', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => url.endsWith('/endpoints')
+    ? Response.json(fixtures[0])
+    : new Response(null, { status: 413 }));
   await assert.rejects(
     generateImage({ apiKey: 'test-key', model: fixtures[0].id, prompt: 'leaf' }),
     { message: 'The image request is too large. Try a smaller reference or attach fewer images.' },
+  );
+});
+
+test('an upstream HTML 504 reports a timeout without showing the HTML', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url) => url.endsWith('/endpoints')
+    ? Response.json(fixtures[0])
+    : new Response('<HTML>Inactivity Timeout</HTML>', { status: 504 }));
+  await assert.rejects(
+    generateImage({ apiKey: 'test-key', model: fixtures[0].id, prompt: 'leaf' }),
+    { message: 'OpenRouter: The connection timed out while waiting for the image. Check OpenRouter Activity before retrying.' },
   );
 });
 
